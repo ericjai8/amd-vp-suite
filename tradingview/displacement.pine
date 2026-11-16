@@ -17,6 +17,7 @@
 // Opening price lines (ET): futures daily open 6pm, midnight open, 9:30 NY open.
 // Session boxes: a box per session that grows with its high and low while the
 // session is live, with the session name just above the box. Times/colors editable.
+// VWAP: anchored to the futures day (6pm ET), week or month, with optional bands.
 // Reading aids: trend background (chart or higher TF), C / R tags on bright
 // displacement (C = with the trend, R = against it), dashboard with the levels
 // that make the next BOS / CHoCH, and a gray "range" tint when breaks keep flipping.
@@ -77,6 +78,15 @@ s4Ses = input.session("1330-1600", "", group = gB, inline = "s4")
 s4Col = input.color(color.new(#4caf50, 88), "", group = gB, inline = "s4")
 sesBorder = input.bool(true, "Box border", group = gB)
 sesKeep   = input.int(20, "Keep last N of each session", minval = 1, maxval = 40, group = gB)
+
+gV = "VWAP"
+showVW   = input.bool(true, "Show VWAP", group = gV, inline = "vw")
+colVW    = input.color(color.new(#e040fb, 0), "", group = gV, inline = "vw")
+vwWidth  = input.int(2, "Width", minval = 1, maxval = 4, group = gV, inline = "vw")
+vwAnchor = input.string("Session", "Anchor", options = ["Session", "Week", "Month"], group = gV, tooltip = "Session = resets at the 6pm ET futures open.")
+vwBands  = input.bool(false, "Show bands", group = gV, inline = "vb")
+vwMult1  = input.float(1.0, "Band 1 (stdev)", minval = 0.1, step = 0.5, group = gV, inline = "vb")
+vwMult2  = input.float(2.0, "Band 2", minval = 0.1, step = 0.5, group = gV, inline = "vb")
 
 gO = "Opening prices (ET)"
 showDO   = input.bool(true, "Daily open (6:00pm, futures day)", group = gO, inline = "do")
@@ -361,3 +371,14 @@ if showSes and s3On
     sesBox(sb3, sl3, in3, st3, s3Nm, s3Col)
 if showSes and s4On
     sesBox(sb4, sl4, in4, st4, s4Nm, s4Col)
+
+// ---------------------------------------------------------------- VWAP
+vwNew = vwAnchor == "Session" ? timeframe.change("D") : vwAnchor == "Week" ? timeframe.change("W") : timeframe.change("M")
+[vw, vwU1, vwL1] = ta.vwap(hlc3, vwNew, vwMult1)
+[vw_, vwU2, vwL2] = ta.vwap(hlc3, vwNew, vwMult2)
+plot(showVW ? vw : na, "VWAP", colVW, vwWidth, style = plot.style_linebr)
+bandCol = color.new(colVW, 55)
+plot(showVW and vwBands ? vwU1 : na, "VWAP +1", bandCol, 1, style = plot.style_linebr)
+plot(showVW and vwBands ? vwL1 : na, "VWAP -1", bandCol, 1, style = plot.style_linebr)
+plot(showVW and vwBands ? vwU2 : na, "VWAP +2", color.new(colVW, 70), 1, style = plot.style_linebr)
+plot(showVW and vwBands ? vwL2 : na, "VWAP -2", color.new(colVW, 70), 1, style = plot.style_linebr)

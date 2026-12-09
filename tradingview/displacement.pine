@@ -292,6 +292,7 @@ if showDash and barstate.islast
 // ---------------------------------------------------------------- FVG / IFVG
 type Gap
     box   b
+    label l        // tag sits just above the box (box text hides when the box is thin)
     float top
     float bot
     int   dir      // 1 = bullish (support), -1 = bearish (resistance)
@@ -312,18 +313,24 @@ styleGap(Gap g, color cU, color cD) =>
     box.set_bgcolor(g.b, g.inv ? color.new(col, math.min(100, color.t(col) + 8)) : col)
     box.set_border_color(g.b, g.inv ? color.rgb(color.r(col), color.g(col), color.b(col), 20) : na)
     box.set_border_style(g.b, line.style_dashed)
-    box.set_text(g.b, gapText(g))
-    box.set_text_color(g.b, color.rgb(color.r(col), color.g(col), color.b(col), 10))
+    if not na(g.l)
+        label.set_text(g.l, gapText(g))
+        label.set_textcolor(g.l, color.rgb(color.r(col), color.g(col), color.b(col), 10))
+        label.set_y(g.l, g.top)
 
 newGap(array<Gap> arr, float top, float bot, int dir, int leftT, string tag, color cU, color cD, int keep) =>
-    b = box.new(leftT, top, time, bot, xloc = xloc.bar_time, border_color = na, bgcolor = na,
-         text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
-    g = Gap.new(b, top, bot, dir, false, bar_index, true, tag)
+    b = box.new(leftT, top, time, bot, xloc = xloc.bar_time, border_color = na, bgcolor = na)
+    label l = na
+    if fvgLbl
+        l := label.new(leftT, top, "", xloc = xloc.bar_time, style = label.style_label_lower_left,
+             color = color.new(color.black, 100), size = size.small)
+    g = Gap.new(b, l, top, bot, dir, false, bar_index, true, tag)
     styleGap(g, cU, cD)
     arr.push(g)
     while arr.size() > keep
         old = arr.shift()
         box.delete(old.b)
+        label.delete(old.l)
 
 // extend live boxes; flip to IFVG on a close through; returns new IFVGs [up, down]
 updGaps(array<Gap> arr, int maxBars, color cU, color cD) =>

@@ -51,7 +51,7 @@ colBosU  = input.color(color.new(color.lime, 10), "BOS up", group = gS, inline =
 colBosD  = input.color(color.new(color.red, 10), "BOS down", group = gS, inline = "b")
 colChU   = input.color(color.new(#b388ff, 0), "CHoCH up", group = gS, inline = "c")
 colChD   = input.color(color.new(#ff9800, 0), "CHoCH down", group = gS, inline = "c")
-bosStyle = input.string("Solid", "BOS line style", options = ["Solid", "Dotted", "Dashed"], group = gS)
+bosStyle = input.string("Dotted", "BOS line style", options = ["Solid", "Dotted", "Dashed"], group = gS)
 keepStr  = input.int(150, "Keep last N breaks", minval = 5, maxval = 300, group = gS)
 
 gT = "Trend & reading aids"
@@ -146,7 +146,7 @@ plotshape(showSw and not na(pl), "Swing low", shape.circle, location.belowbar, c
 
 markBreak(int x1, float y, string txt, color col, bool up) =>
     array.push(strL, line.new(x1, y, bar_index, y, color = col, style = lineStyle(bosStyle), width = 1))
-    array.push(strT, label.new(int(math.round((x1 + bar_index) / 2)), y, txt, style = up ? label.style_label_down : label.style_label_up,
+    array.push(strT, label.new(int(math.round((x1 + bar_index) / 2)), y, txt, style = label.style_none,
          color = color.new(color.black, 100), textcolor = col, size = size.small))
     if array.size(strL) > keepStr
         line.delete(array.shift(strL))
@@ -297,7 +297,7 @@ if showDash and barstate.islast
 // ---------------------------------------------------------------- FVG / IFVG
 type Gap
     box   b
-    label l        // tag sits just above the box (box text hides when the box is thin)
+    label l        // tag sits at the box's bottom-right corner (box text hides when the box is thin)
     float top
     float bot
     int   dir      // 1 = bullish (support), -1 = bearish (resistance)
@@ -321,13 +321,13 @@ styleGap(Gap g, color cU, color cD) =>
     if not na(g.l)
         label.set_text(g.l, gapText(g))
         label.set_textcolor(g.l, color.rgb(color.r(col), color.g(col), color.b(col), 10))
-        label.set_y(g.l, g.top)
+        label.set_y(g.l, g.bot)
 
 newGap(array<Gap> arr, float top, float bot, int dir, int leftT, string tag, color cU, color cD, int keep) =>
     b = box.new(leftT, top, time, bot, xloc = xloc.bar_time, border_color = na, bgcolor = na)
     label l = na
     if fvgLbl
-        l := label.new(leftT, top, "", xloc = xloc.bar_time, style = label.style_label_lower_left,
+        l := label.new(time, bot, "", xloc = xloc.bar_time, style = label.style_label_upper_right,
              color = color.new(color.black, 100), size = size.small)
     g = Gap.new(b, l, top, bot, dir, false, bar_index, true, tag)
     styleGap(g, cU, cD)
@@ -359,6 +359,8 @@ updGaps(array<Gap> arr, int maxBars, color cU, color cD) =>
                     g.live := false
             if g.live
                 box.set_right(g.b, time)
+                if not na(g.l)
+                    label.set_x(g.l, time)
                 if bar_index - g.born >= maxBars
                     g.live := false
     [nUp, nDn]
@@ -384,9 +386,9 @@ if barstate.isconfirmed
     if chartFVG
         allG = fvgSrc == "All FVGs"
         if fvgUp and (allG ? (low - high[2]) >= fvgMinT * syminfo.mintick : dispUp)
-            newGap(gapsC, low, high[2], 1, time[1], "", cFU, cFD, fvgKeep)
+            newGap(gapsC, low, high[2], 1, time[1], tfName(timeframe.period) + " ", cFU, cFD, fvgKeep)
         if fvgDn and (allG ? (low[2] - high) >= fvgMinT * syminfo.mintick : dispDn)
-            newGap(gapsC, low[2], high, -1, time[1], "", cFU, cFD, fvgKeep)
+            newGap(gapsC, low[2], high, -1, time[1], tfName(timeframe.period) + " ", cFU, cFD, fvgKeep)
 
 // higher-timeframe gaps from the last CLOSED HTF candle (no repainting)
 f_htfGap() =>

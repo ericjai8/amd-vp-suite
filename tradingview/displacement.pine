@@ -40,6 +40,8 @@ paintBar = input.bool(true, "Color the displacement candle")
 colUp    = input.color(color.new(#00e5ff, 0), "Up displacement")
 colDn    = input.color(color.new(#ff4081, 0), "Down displacement")
 
+lineStyle(string st) =>
+    st == "Dotted" ? line.style_dotted : st == "Dashed" ? line.style_dashed : line.style_solid
 gS = "Structure (BOS / CHoCH)"
 pivLen   = input.int(5, "Swing strength (bars each side)", minval = 2, maxval = 20, group = gS)
 showStr  = input.bool(true, "Mark BOS", group = gS)
@@ -49,6 +51,7 @@ colBosU  = input.color(color.new(color.lime, 10), "BOS up", group = gS, inline =
 colBosD  = input.color(color.new(color.red, 10), "BOS down", group = gS, inline = "b")
 colChU   = input.color(color.new(#b388ff, 0), "CHoCH up", group = gS, inline = "c")
 colChD   = input.color(color.new(#ff9800, 0), "CHoCH down", group = gS, inline = "c")
+bosStyle = input.string("Solid", "BOS line style", options = ["Solid", "Dotted", "Dashed"], group = gS)
 keepStr  = input.int(150, "Keep last N breaks", minval = 5, maxval = 300, group = gS)
 
 gT = "Trend & reading aids"
@@ -89,6 +92,7 @@ useIF    = input.bool(true, "Flip to IFVG when a candle closes through", group =
 fvgExt   = input.bool(true, "Extend boxes until inverted / invalidated", group = gF, tooltip = "Off = boxes stop after 'FVG box length' bars.")
 fvgMaxX  = input.int(300, "Max extend (bars)", minval = 10, maxval = 2000, group = gF)
 fvgLbl   = input.bool(true, "Label boxes (FVG / IFVG)", group = gF)
+ifBorder = input.bool(false, "Dashed border on IFVGs", group = gF)
 gH = "Higher-timeframe FVG / IFVG"
 htfOn    = input.bool(false, "Show HTF FVGs", group = gH)
 htfTF    = input.timeframe("15", "HTF timeframe", group = gH, tooltip = "Must be higher than the chart. Boxes appear when the HTF candle after the gap closes (no repainting).")
@@ -113,6 +117,7 @@ showMO   = input.bool(true, "Midnight open (12:00am)", group = gO, inline = "mo"
 colMO    = input.color(color.new(color.orange, 10), "", group = gO, inline = "mo")
 showNY   = input.bool(true, "NY open (9:30am)", group = gO, inline = "ny")
 colNY    = input.color(color.new(color.yellow, 10), "", group = gO, inline = "ny")
+openStyle = input.string("Solid", "Opening line style", options = ["Solid", "Dotted", "Dashed"], group = gO)
 keepDays = input.int(10, "Keep lines for last N days", minval = 1, maxval = 30, group = gO)
 
 // ---------------------------------------------------------------- structure
@@ -140,7 +145,7 @@ plotshape(showSw and not na(ph), "Swing high", shape.circle, location.abovebar, 
 plotshape(showSw and not na(pl), "Swing low", shape.circle, location.belowbar, color.new(color.gray, 30), offset = -pivLen, size = size.auto)
 
 markBreak(int x1, float y, string txt, color col, bool up) =>
-    array.push(strL, line.new(x1, y, bar_index, y, color = col, style = line.style_dotted, width = 1))
+    array.push(strL, line.new(x1, y, bar_index, y, color = col, style = lineStyle(bosStyle), width = 1))
     array.push(strT, label.new(int(math.round((x1 + bar_index) / 2)), y, txt, style = up ? label.style_label_down : label.style_label_up,
          color = color.new(color.black, 100), textcolor = col, size = size.small))
     if array.size(strL) > keepStr
@@ -311,7 +316,7 @@ gapText(Gap g) =>
 styleGap(Gap g, color cU, color cD) =>
     col = g.dir == 1 ? cU : cD
     box.set_bgcolor(g.b, g.inv ? color.new(col, math.min(100, color.t(col) + 8)) : col)
-    box.set_border_color(g.b, g.inv ? color.rgb(color.r(col), color.g(col), color.b(col), 20) : na)
+    box.set_border_color(g.b, g.inv and ifBorder ? color.rgb(color.r(col), color.g(col), color.b(col), 20) : na)
     box.set_border_style(g.b, line.style_dashed)
     if not na(g.l)
         label.set_text(g.l, gapText(g))
@@ -429,7 +434,7 @@ newOpen(array<line> ls, array<label> ts, string name, color col) =>
         old = array.get(ls, array.size(ls) - 1)
         line.set_extend(old, extend.none)
         line.set_x2(old, bar_index)
-    array.push(ls, line.new(bar_index, open, bar_index + 1, open, color = col, width = 1, style = line.style_dashed, extend = extend.right))
+    array.push(ls, line.new(bar_index, open, bar_index + 1, open, color = col, width = 1, style = lineStyle(openStyle), extend = extend.right))
     array.push(ts, label.new(bar_index, open, name, style = label.style_label_lower_left, color = color.new(color.black, 100), textcolor = col, size = size.small))
     if array.size(ls) > keepDays
         line.delete(array.shift(ls))

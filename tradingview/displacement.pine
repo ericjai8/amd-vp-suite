@@ -17,6 +17,9 @@
 // Opening price lines (ET): futures daily open 6pm, midnight open, 9:30 NY open.
 // Session boxes: a box per session that grows with its high and low while the
 // session is live, with the session name just above the box. Times/colors editable.
+// FVG / IFVG: FVG boxes are labeled; when a candle CLOSES through an FVG it flips
+// into an IFVG (inversion FVG: old support becomes resistance and vice versa).
+// Chart FVGs can be displacement-only or all; optional higher-timeframe FVGs/IFVGs.
 // VWAP: anchored to the futures day (6pm ET), week or month, with optional bands.
 // Reading aids: trend background (chart or higher TF), C / R tags on bright
 // displacement (C = with the trend, R = against it), dashboard with the levels
@@ -78,6 +81,21 @@ s4Ses = input.session("1330-1600", "", group = gB, inline = "s4")
 s4Col = input.color(color.new(#4caf50, 88), "", group = gB, inline = "s4")
 sesBorder = input.bool(true, "Box border", group = gB)
 sesKeep   = input.int(20, "Keep last N of each session", minval = 1, maxval = 40, group = gB)
+
+gF = "FVG / IFVG"
+fvgSrc   = input.string("Displacement only", "Chart FVGs", options = ["Displacement only", "All FVGs", "Off"], group = gF, tooltip = "Which chart-timeframe FVGs get a box. 'Draw the FVG' above still switches them all off.")
+fvgMinT  = input.int(4, "All FVGs: minimum size (ticks)", minval = 1, group = gF)
+useIF    = input.bool(true, "Flip to IFVG when a candle closes through", group = gF)
+fvgExt   = input.bool(true, "Extend boxes until inverted / invalidated", group = gF, tooltip = "Off = boxes stop after 'FVG box length' bars.")
+fvgMaxX  = input.int(300, "Max extend (bars)", minval = 10, maxval = 2000, group = gF)
+fvgLbl   = input.bool(true, "Label boxes (FVG / IFVG)", group = gF)
+gH = "Higher-timeframe FVG / IFVG"
+htfOn    = input.bool(false, "Show HTF FVGs", group = gH)
+htfTF    = input.timeframe("15", "HTF timeframe", group = gH, tooltip = "Must be higher than the chart. Boxes appear when the HTF candle after the gap closes (no repainting).")
+htfMinT  = input.int(8, "HTF minimum size (ticks)", minval = 1, group = gH)
+htfKeep  = input.int(40, "Keep last N HTF boxes", minval = 5, maxval = 150, group = gH)
+colHU    = input.color(color.new(#26a69a, 80), "HTF bullish", group = gH, inline = "hc")
+colHD    = input.color(color.new(#ef5350, 80), "HTF bearish", group = gH, inline = "hc")
 
 gV = "VWAP"
 showVW   = input.bool(true, "Show VWAP", group = gV, inline = "vw")
@@ -271,13 +289,107 @@ if showDash and barstate.islast
     table.cell(dash, 0, 5, trend == 1 ? "CHoCH down below" : "BOS down below", text_color = color.white, text_size = size.small)
     table.cell(dash, 1, 5, dnLvl, text_color = trend == 1 ? colChD : colBosD, text_size = size.small)
 
-var array<box> fvgArr = array.new<box>()
-if showFVG and dispUp and fvgUp
-    array.push(fvgArr, box.new(bar_index - 1, low, bar_index - 1 + fvgBars, high[2], border_color = na, bgcolor = color.new(colUp, 85)))
-if showFVG and dispDn and fvgDn
-    array.push(fvgArr, box.new(bar_index - 1, low[2], bar_index - 1 + fvgBars, high, border_color = na, bgcolor = color.new(colDn, 85)))
-while array.size(fvgArr) > fvgKeep
-    box.delete(array.shift(fvgArr))
+// ---------------------------------------------------------------- FVG / IFVG
+type Gap
+    box   b
+    float top
+    float bot
+    int   dir      // 1 = bullish (support), -1 = bearish (resistance)
+    bool  inv      // true once it has flipped into an IFVG
+    int   born
+    bool  live
+    string tag     // "" for chart TF, e.g. "15m " for HTF
+
+tfName(string tf) =>
+    sec = timeframe.in_seconds(tf)
+    sec < 3600 ? str.tostring(int(sec / 60)) + "m" : sec < 86400 ? str.tostring(int(sec / 3600)) + "H" : tf
+
+gapText(Gap g) =>
+    fvgLbl ? g.tag + (g.inv ? "IFVG" : "FVG") : ""
+
+styleGap(Gap g, color cU, color cD) =>
+    col = g.dir == 1 ? cU : cD
+    box.set_bgcolor(g.b, g.inv ? color.new(col, math.min(100, color.t(col) + 8)) : col)
+    box.set_border_color(g.b, g.inv ? color.rgb(color.r(col), color.g(col), color.b(col), 20) : na)
+    box.set_border_style(g.b, line.style_dashed)
+    box.set_text(g.b, gapText(g))
+    box.set_text_color(g.b, color.rgb(color.r(col), color.g(col), color.b(col), 10))
+
+newGap(array<Gap> arr, float top, float bot, int dir, int leftT, string tag, color cU, color cD, int keep) =>
+    b = box.new(leftT, top, time, bot, xloc = xloc.bar_time, border_color = na, bgcolor = na,
+         text_size = size.small, text_halign = text.align_right, text_valign = text.align_center)
+    g = Gap.new(b, top, bot, dir, false, bar_index, true, tag)
+    styleGap(g, cU, cD)
+    arr.push(g)
+    while arr.size() > keep
+        old = arr.shift()
+        box.delete(old.b)
+
+// extend live boxes; flip to IFVG on a close through; returns new IFVGs [up, down]
+updGaps(array<Gap> arr, int maxBars, color cU, color cD) =>
+    int nUp = 0
+    int nDn = 0
+    for g in arr
+        if g.live
+            brokeDn = g.dir == 1 and close < g.bot
+            brokeUp = g.dir == -1 and close > g.top
+            if brokeDn or brokeUp
+                if useIF and not g.inv
+                    g.inv := true
+                    g.dir := brokeDn ? -1 : 1
+                    g.born := bar_index
+                    styleGap(g, cU, cD)
+                    if brokeDn
+                        nDn += 1
+                    else
+                        nUp += 1
+                else
+                    g.live := false
+            if g.live
+                box.set_right(g.b, time)
+                if bar_index - g.born >= maxBars
+                    g.live := false
+    [nUp, nDn]
+
+var array<Gap> gapsC = array.new<Gap>()
+var array<Gap> gapsH = array.new<Gap>()
+chartFVG = showFVG and fvgSrc != "Off"
+maxBarsC = fvgExt ? fvgMaxX : fvgBars
+cFU = color.new(colUp, 85)
+cFD = color.new(colDn, 85)
+
+int ifUpC = 0
+int ifDnC = 0
+int ifUpH = 0
+int ifDnH = 0
+if barstate.isconfirmed
+    [a1, a2] = updGaps(gapsC, maxBarsC, cFU, cFD)
+    [b1, b2] = updGaps(gapsH, fvgExt ? fvgMaxX * 5 : fvgBars * 5, colHU, colHD)
+    ifUpC := a1
+    ifDnC := a2
+    ifUpH := b1
+    ifDnH := b2
+    if chartFVG
+        allG = fvgSrc == "All FVGs"
+        if fvgUp and (allG ? (low - high[2]) >= fvgMinT * syminfo.mintick : dispUp)
+            newGap(gapsC, low, high[2], 1, time[1], "", cFU, cFD, fvgKeep)
+        if fvgDn and (allG ? (low[2] - high) >= fvgMinT * syminfo.mintick : dispDn)
+            newGap(gapsC, low[2], high, -1, time[1], "", cFU, cFD, fvgKeep)
+
+// higher-timeframe gaps from the last CLOSED HTF candle (no repainting)
+f_htfGap() =>
+    [low[1] > high[3], high[1] < low[3], low[1], high[3], low[3], high[1], time[2]]
+[hBu, hBe, hBuTop, hBuBot, hBeTop, hBeBot, hT] = request.security(syminfo.tickerid, htfTF, f_htfGap(), lookahead = barmerge.lookahead_on)
+htfNew = timeframe.change(htfTF)
+if htfOn and htfNew and barstate.isconfirmed
+    tg = tfName(htfTF) + " "
+    if hBu and hBuTop - hBuBot >= htfMinT * syminfo.mintick
+        newGap(gapsH, hBuTop, hBuBot, 1, hT, tg, colHU, colHD, htfKeep)
+    if hBe and hBeTop - hBeBot >= htfMinT * syminfo.mintick
+        newGap(gapsH, hBeTop, hBeBot, -1, hT, tg, colHU, colHD, htfKeep)
+
+alertcondition(ifUpC > 0 or ifUpH > 0, "Bullish IFVG", "Bearish FVG flipped to bullish IFVG on {{ticker}} ({{interval}})")
+alertcondition(ifDnC > 0 or ifDnH > 0, "Bearish IFVG", "Bullish FVG flipped to bearish IFVG on {{ticker}} ({{interval}})")
 
 alertcondition(dispUp, "Up displacement", "Up displacement candle on {{ticker}} ({{interval}})")
 alertcondition(dispDn, "Down displacement", "Down displacement candle on {{ticker}} ({{interval}})")
